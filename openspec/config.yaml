@@ -1,0 +1,6 @@
+schema: spec-driven
+
+context: |
+  Weather app sandbox, built from scratch by autonomous factory tasks.
+  Tech stack (once scaffolded): TypeScript, Node 22+, node:test.
+  Weather data: Open-Meteo public API (no key required).
