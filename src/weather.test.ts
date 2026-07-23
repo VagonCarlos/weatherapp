@@ -151,3 +151,38 @@ test('fetchCurrentWeather surfaces NETWORK_ERROR when fetch rejects', async () =
       error instanceof WeatherError && error.code === 'NETWORK_ERROR',
   );
 });
+
+// --- Default-client path: browser-faithful receiver check ---
+
+// A real browser's native `fetch` is a WebIDL operation on the global object and
+// throws `TypeError: Illegal invocation` when invoked with a receiver that is
+// not the global. This test installs a fake *global* `fetch` that enforces the
+// same rule (as a `function`, not an arrow, so it can observe `this`) and drives
+// the DEFAULT client path (no injected deps). It reproduces the browser bug in
+// Node — it fails when the default deps call `fetch` as a method (`this = deps`)
+// and passes once the default client invokes `fetch` with a valid receiver.
+test('fetchCurrentWeather (default client) invokes global fetch with a valid receiver', async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  globalThis.fetch = function (this: unknown, input: string | URL): Response {
+    if (this !== undefined && this !== globalThis) {
+      throw new TypeError(
+        "Failed to execute 'fetch' on 'Window': Illegal invocation",
+      );
+    }
+    const url = String(input);
+    return jsonResponse(url.includes('geocoding-api') ? KYIV_GEO : KYIV_FORECAST);
+  } as unknown as typeof fetch;
+
+  // Default-client path: no injected deps, so the module's own default `fetch`
+  // wiring is exercised — the same path the browser takes.
+  const result = await fetchCurrentWeather('Kyiv');
+  assert.equal(result.temperatureC, 13.4);
+  assert.equal(result.weatherCode, 3);
+  assert.equal(result.description, 'Overcast');
+  assert.equal(result.location.name, 'Kyiv');
+  assert.equal(result.location.country, 'Ukraine');
+});

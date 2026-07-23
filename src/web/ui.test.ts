@@ -186,3 +186,40 @@ test('performSearch rejects blank input without making a request', async () => {
   assert.equal(state.status, 'error');
   if (state.status === 'error') assert.match(state.message, /city/i);
 });
+
+// --- performSearch default-client path: browser-faithful receiver check ---
+
+// The UI's default path (no injected deps) must reach the weather service in a
+// browser, where the native `fetch` throws `TypeError: Illegal invocation` when
+// called with a non-global receiver. Install a fake *global* `fetch` enforcing
+// that rule (a `function`, not an arrow, so it observes `this`) and drive
+// `performSearch('Kyiv')` with no deps — mirroring a real browser search. This
+// guards the web layer against the connectivity error surfacing for an
+// otherwise successful lookup.
+test('performSearch (default client) reaches the service and renders a card', async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  globalThis.fetch = function (this: unknown, input: string | URL): Response {
+    if (this !== undefined && this !== globalThis) {
+      throw new TypeError(
+        "Failed to execute 'fetch' on 'Window': Illegal invocation",
+      );
+    }
+    const url = String(input);
+    return jsonResponse(url.includes('geocoding-api') ? KYIV_GEO : KYIV_FORECAST);
+  } as unknown as typeof fetch;
+
+  const state = await performSearch('Kyiv');
+  assert.equal(state.status, 'success');
+  if (state.status === 'success') {
+    assert.deepEqual(state.view, {
+      place: 'Kyiv, Ukraine',
+      temperature: '13.4°C',
+      description: 'Overcast',
+      summary: 'Kyiv, Ukraine: 13.4°C, Overcast',
+    });
+  }
+});
