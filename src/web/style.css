@@ -6,7 +6,7 @@
   --text: #e2e8f0;
   --muted: #94a3b8;
   --accent: #38bdf8;
-  --button-bg: #facc15;
+  --button-bg: #22c55e;
   --error: #f87171;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
@@ -79,13 +79,13 @@ body {
   cursor: pointer;
 }
 
-/* Darken on hover: on the lighter yellow a brightness bump washes out, so
+/* Darken on hover: on the bright green a brightness bump washes out, so
    dial the factor below 1 to keep the hover state clearly perceptible. */
 .search button:hover {
   filter: brightness(0.95);
 }
 
-/* Keep a visible keyboard focus ring against yellow, mirroring the input. */
+/* Keep a visible keyboard focus ring against green, mirroring the input. */
 .search button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
