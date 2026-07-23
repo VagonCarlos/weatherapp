@@ -25,7 +25,7 @@ body {
 
 .app {
   width: 100%;
-  max-width: 32rem;
+  max-width: 40rem;
   padding: 2.5rem 1.5rem;
 }
 
@@ -97,31 +97,74 @@ body {
   color: var(--error);
 }
 
-.card {
-  padding: 1.25rem 1.5rem;
-  border-radius: 0.75rem;
-  border: 1px solid var(--panel-border);
-  background: var(--panel);
-}
-
-.card-place {
-  margin: 0;
+.forecast-place {
+  margin: 0 0 0.75rem;
   font-size: 1.25rem;
 }
 
-.card-temp {
-  margin: 0.5rem 0 0;
-  font-size: 2.5rem;
-  font-weight: 700;
+.forecast-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.75rem;
 }
 
-.card-desc {
+/* Stack the three cards on narrow screens rather than crushing them. */
+@media (max-width: 30rem) {
+  .forecast-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.day-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--panel-border);
+  background: var(--panel);
+  text-align: center;
+}
+
+.day-card--today {
+  border-color: var(--accent);
+  border-width: 2px;
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.day-label {
+  margin: 0;
+  font-weight: 600;
+}
+
+.day-date {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.day-current {
+  margin: 0.35rem 0;
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.day-desc {
   margin: 0.25rem 0 0;
   color: var(--muted);
 }
 
-.card-summary {
-  margin: 0.75rem 0 0;
-  font-size: 0.85rem;
+.day-temps {
+  margin: 0.5rem 0 0;
+  font-size: 1rem;
+}
+
+.day-high {
+  font-weight: 600;
+}
+
+.day-low,
+.day-sep {
   color: var(--muted);
 }

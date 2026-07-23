@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useWeatherStore } from './store.ts';
-import { WeatherCard } from './WeatherCard.tsx';
+import { ForecastRow } from './ForecastRow.tsx';
 
 /**
  * The weather search page. Owns the controlled input, delegates the search to
@@ -49,7 +49,7 @@ export function App() {
             {state.message}
           </p>
         )}
-        {state.status === 'success' && <WeatherCard view={state.view} />}
+        {state.status === 'success' && <ForecastRow view={state.view} />}
       </section>
     </main>
   );

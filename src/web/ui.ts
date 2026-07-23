@@ -8,30 +8,46 @@
  * runs under `node:test` with an injected `fetch`, offline and deterministic.
  */
 import {
-  fetchCurrentWeather,
-  formatCurrentWeather,
+  fetchThreeDayForecast,
   WeatherError,
-  type CurrentWeather,
+  type DailyForecastDay,
+  type ThreeDayForecast,
   type WeatherDeps,
 } from '../weather.ts';
 
-/** Display-ready strings for the weather card. */
-export interface CardView {
-  /** e.g. `"Kyiv, Ukraine"`. */
-  place: string;
-  /** e.g. `"13.4°C"`. */
-  temperature: string;
+/** Display-ready strings for a single day in the forecast row. */
+export interface DayView {
+  /** Position of this day within the window. */
+  relativeDay: 'previous' | 'today' | 'next';
+  /** Relative label derived from {@link relativeDay}, not a clock. */
+  label: 'Yesterday' | 'Today' | 'Tomorrow';
+  /** Short calendar date, e.g. `"Wed 22 Jul"`. */
+  date: string;
   /** e.g. `"Overcast"`. */
   description: string;
-  /** The shared one-line summary from `formatCurrentWeather`. */
-  summary: string;
+  /** Daily high, e.g. `"18°C"`. */
+  high: string;
+  /** Daily low, e.g. `"11°C"`. */
+  low: string;
+  /** Current observed temperature, e.g. `"13.4°C"` — today only. */
+  current?: string;
+  /** `true` for the emphasized middle (today) card. */
+  isToday: boolean;
+}
+
+/** Display-ready strings for the three-day forecast row. */
+export interface ForecastView {
+  /** e.g. `"Kyiv, Ukraine"`. */
+  place: string;
+  /** Ordered `[previous, today, next]`. */
+  days: DayView[];
 }
 
 /** The four states the search UI can be in. */
 export type SearchState =
   | { status: 'idle' }
   | { status: 'loading'; city: string }
-  | { status: 'success'; view: CardView }
+  | { status: 'success'; view: ForecastView }
   | { status: 'error'; message: string };
 
 /** Result of validating raw search input. */
@@ -51,20 +67,63 @@ export function validateCity(raw: string): CityValidation {
   return { ok: true, city };
 }
 
+/** Relative labels derived from a day's position, never from a clock. */
+const RELATIVE_DAY_LABELS: Record<
+  DailyForecastDay['relativeDay'],
+  DayView['label']
+> = {
+  previous: 'Yesterday',
+  today: 'Today',
+  next: 'Tomorrow',
+};
+
 /**
- * Build a display-ready {@link CardView} from a domain {@link CurrentWeather}
- * record, reusing `formatCurrentWeather` for the summary line.
+ * Format an ISO `YYYY-MM-DD` date as a short calendar date (e.g. `"Wed 22
+ * Jul"`). The string is parsed at **UTC noon** and formatted with
+ * `timeZone: 'UTC'` so the weekday matches the ISO date regardless of the
+ * runner's local timezone. Parsing a fixed string is deterministic (not a
+ * `Date.now()` read), keeping the builder unit-testable.
  */
-export function toCardView(weather: CurrentWeather): CardView {
-  const { location, temperatureC, description } = weather;
+function formatForecastDate(isoDate: string): string {
+  return new Date(`${isoDate}T12:00:00Z`).toLocaleDateString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
+}
+
+/** Map a domain {@link DailyForecastDay} to a display-ready {@link DayView}. */
+function toDayView(day: DailyForecastDay): DayView {
+  const view: DayView = {
+    relativeDay: day.relativeDay,
+    label: RELATIVE_DAY_LABELS[day.relativeDay],
+    date: formatForecastDate(day.date),
+    description: day.description,
+    high: `${day.temperatureMaxC}°C`,
+    low: `${day.temperatureMinC}°C`,
+    isToday: day.relativeDay === 'today',
+  };
+  if (day.currentTemperatureC !== undefined) {
+    view.current = `${day.currentTemperatureC}°C`;
+  }
+  return view;
+}
+
+/**
+ * Build a display-ready {@link ForecastView} from a domain
+ * {@link ThreeDayForecast}: the joined place name plus three `DayView`s ordered
+ * previous, today, next. All human-facing strings (labels, dates, `"18°C"`) are
+ * produced here, keeping the domain free of locale/format concerns.
+ */
+export function toForecastView(forecast: ThreeDayForecast): ForecastView {
+  const { location } = forecast;
   const place = location.country
     ? `${location.name}, ${location.country}`
     : location.name;
   return {
     place,
-    temperature: `${temperatureC}°C`,
-    description,
-    summary: formatCurrentWeather(weather),
+    days: forecast.days.map(toDayView),
   };
 }
 
@@ -103,8 +162,8 @@ export async function performSearch(
   }
 
   try {
-    const weather = await fetchCurrentWeather(validation.city, deps);
-    return { status: 'success', view: toCardView(weather) };
+    const forecast = await fetchThreeDayForecast(validation.city, deps);
+    return { status: 'success', view: toForecastView(forecast) };
   } catch (error) {
     return { status: 'error', message: messageForError(error) };
   }

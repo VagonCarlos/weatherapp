@@ -23,6 +23,40 @@ export interface CurrentWeather {
   description: string;
 }
 
+/**
+ * One day within a three-day forecast window, labeled by its position relative
+ * to today. The `current*` fields are populated on the `today` entry only.
+ */
+export interface DailyForecastDay {
+  /** ISO calendar date `YYYY-MM-DD` in the location's local timezone. */
+  date: string;
+  /** Position of this day within the window. */
+  relativeDay: 'previous' | 'today' | 'next';
+  /** WMO weather-interpretation code for the day. */
+  weatherCode: number;
+  /** Human-readable condition derived from {@link weatherCode}. */
+  description: string;
+  /** Daily maximum temperature in °C. */
+  temperatureMaxC: number;
+  /** Daily minimum temperature in °C. */
+  temperatureMinC: number;
+  /** Current observed temperature in °C — present on the `today` entry only. */
+  currentTemperatureC?: number;
+  /** Current WMO weather code — present on the `today` entry only. */
+  currentWeatherCode?: number;
+  /** Human-readable current condition — present on the `today` entry only. */
+  currentDescription?: string;
+}
+
+/**
+ * A three-day forecast for a resolved location, with `days` ordered
+ * `[previous, today, next]`.
+ */
+export interface ThreeDayForecast {
+  location: GeoLocation;
+  days: DailyForecastDay[];
+}
+
 /** Injectable network dependencies; defaults to the runtime global `fetch`. */
 export interface WeatherDeps {
   fetch: typeof fetch;
@@ -83,6 +117,32 @@ export function buildForecastUrl(latitude: number, longitude: number): string {
   url.searchParams.set('latitude', String(latitude));
   url.searchParams.set('longitude', String(longitude));
   url.searchParams.set('current', 'temperature_2m,weather_code');
+  return url.toString();
+}
+
+/**
+ * Build the Open-Meteo forecast URL for a three-day daily window — the previous
+ * day, today, and the next day — plus the current observation. Requests the
+ * daily weather code and max/min temperature (°C) and the current temperature
+ * and weather code, covers the window with `past_days=1` / `forecast_days=2`,
+ * and sets `timezone=auto` so the day buckets are the location's local calendar
+ * days.
+ */
+export function buildDailyForecastUrl(
+  latitude: number,
+  longitude: number,
+): string {
+  const url = new URL(FORECAST_ENDPOINT);
+  url.searchParams.set('latitude', String(latitude));
+  url.searchParams.set('longitude', String(longitude));
+  url.searchParams.set(
+    'daily',
+    'weather_code,temperature_2m_max,temperature_2m_min',
+  );
+  url.searchParams.set('current', 'temperature_2m,weather_code');
+  url.searchParams.set('past_days', '1');
+  url.searchParams.set('forecast_days', '2');
+  url.searchParams.set('timezone', 'auto');
   return url.toString();
 }
 
@@ -241,4 +301,120 @@ export async function fetchCurrentWeather(
     weatherCode: current.weather_code,
     description: describeWeatherCode(current.weather_code),
   };
+}
+
+interface DailyForecastResponse {
+  current?: {
+    time?: string;
+    temperature_2m?: number;
+    weather_code?: number;
+  };
+  daily?: {
+    time?: string[];
+    weather_code?: number[];
+    temperature_2m_max?: number[];
+    temperature_2m_min?: number[];
+  };
+}
+
+/**
+ * Geocode a city, then fetch a three-day daily forecast (previous day, today,
+ * next day) plus the current observation from the Open-Meteo forecast API.
+ *
+ * "Today" is anchored deterministically from the response's `current.time`
+ * local date (matched against `daily.time`) rather than the process clock,
+ * falling back to the middle entry if that date is absent or unmatched. The
+ * neighbors become `previous` and `next`. Malformed or short daily data — or a
+ * window that lacks either neighbor — raises `HTTP_ERROR`, mirroring
+ * {@link fetchCurrentWeather}. Reuses the shared error taxonomy via
+ * `geocodeCity` / `requestJson`.
+ */
+export async function fetchThreeDayForecast(
+  city: string,
+  deps: WeatherDeps = defaultWeatherDeps,
+): Promise<ThreeDayForecast> {
+  const location = await geocodeCity(city, deps);
+
+  const data = (await requestJson(
+    buildDailyForecastUrl(location.latitude, location.longitude),
+    deps,
+  )) as DailyForecastResponse;
+
+  const unexpectedResponse = (): WeatherError =>
+    new WeatherError(
+      'HTTP_ERROR',
+      'The weather service returned an unexpected response.',
+    );
+
+  const daily = data.daily;
+  const times = daily?.time;
+  const codes = daily?.weather_code;
+  const maxima = daily?.temperature_2m_max;
+  const minima = daily?.temperature_2m_min;
+  if (
+    !Array.isArray(times) ||
+    !Array.isArray(codes) ||
+    !Array.isArray(maxima) ||
+    !Array.isArray(minima)
+  ) {
+    throw unexpectedResponse();
+  }
+
+  // Anchor "today" from the response's current-day local date; degrade to the
+  // middle entry when it is absent or not found (still today for the 3-entry
+  // window). No wall-clock read, so labeling stays deterministic and testable.
+  const currentDate = data.current?.time?.split('T')[0];
+  const anchored =
+    currentDate === undefined ? -1 : times.indexOf(currentDate);
+  const todayIndex = anchored >= 0 ? anchored : Math.floor(times.length / 2);
+
+  // Both neighbors must exist across every parallel array; otherwise the window
+  // is too short or misaligned to label previous/today/next.
+  const nextIndex = todayIndex + 1;
+  if (
+    todayIndex < 1 ||
+    times.length <= nextIndex ||
+    codes.length <= nextIndex ||
+    maxima.length <= nextIndex ||
+    minima.length <= nextIndex
+  ) {
+    throw unexpectedResponse();
+  }
+
+  const plan: Array<{
+    index: number;
+    relativeDay: DailyForecastDay['relativeDay'];
+  }> = [
+    { index: todayIndex - 1, relativeDay: 'previous' },
+    { index: todayIndex, relativeDay: 'today' },
+    { index: nextIndex, relativeDay: 'next' },
+  ];
+
+  const days = plan.map(({ index, relativeDay }): DailyForecastDay => {
+    const weatherCode = codes[index];
+    const day: DailyForecastDay = {
+      date: times[index],
+      relativeDay,
+      weatherCode,
+      description: describeWeatherCode(weatherCode),
+      temperatureMaxC: maxima[index],
+      temperatureMinC: minima[index],
+    };
+
+    if (relativeDay === 'today') {
+      const current = data.current;
+      if (
+        current?.temperature_2m !== undefined &&
+        current.weather_code !== undefined
+      ) {
+        day.currentTemperatureC = current.temperature_2m;
+        day.currentWeatherCode = current.weather_code;
+        day.currentDescription = describeWeatherCode(current.weather_code);
+      }
+    }
+
+    return day;
+  });
+
+  return { location, days };
 }

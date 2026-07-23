@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  formatCurrentWeather,
   WeatherError,
-  type CurrentWeather,
+  type ThreeDayForecast,
   type WeatherDeps,
 } from '../weather.ts';
 import {
   messageForError,
   performSearch,
-  toCardView,
+  toForecastView,
   validateCity,
 } from './ui.ts';
 
@@ -62,13 +61,50 @@ const KYIV_GEO = {
     { name: 'Kyiv', country: 'Ukraine', latitude: 50.45, longitude: 30.52 },
   ],
 };
-const KYIV_FORECAST = { current: { temperature_2m: 13.4, weather_code: 3 } };
 
-const KYIV_WEATHER: CurrentWeather = {
+// Three daily entries with a `current` block whose local date matches the
+// middle daily date — so "today" anchors to index 1.
+const KYIV_DAILY = {
+  current: { time: '2026-07-23T10:00', temperature_2m: 13.4, weather_code: 3 },
+  daily: {
+    time: ['2026-07-22', '2026-07-23', '2026-07-24'],
+    weather_code: [61, 3, 0],
+    temperature_2m_max: [22, 18, 25],
+    temperature_2m_min: [14, 11, 15],
+  },
+};
+
+const KYIV_FORECAST: ThreeDayForecast = {
   location: { name: 'Kyiv', country: 'Ukraine', latitude: 50.45, longitude: 30.52 },
-  temperatureC: 13.4,
-  weatherCode: 3,
-  description: 'Overcast',
+  days: [
+    {
+      date: '2026-07-22',
+      relativeDay: 'previous',
+      weatherCode: 61,
+      description: 'Slight rain',
+      temperatureMaxC: 22,
+      temperatureMinC: 14,
+    },
+    {
+      date: '2026-07-23',
+      relativeDay: 'today',
+      weatherCode: 3,
+      description: 'Overcast',
+      temperatureMaxC: 18,
+      temperatureMinC: 11,
+      currentTemperatureC: 13.4,
+      currentWeatherCode: 3,
+      currentDescription: 'Overcast',
+    },
+    {
+      date: '2026-07-24',
+      relativeDay: 'next',
+      weatherCode: 0,
+      description: 'Clear sky',
+      temperatureMaxC: 25,
+      temperatureMinC: 15,
+    },
+  ],
 };
 
 // --- validateCity ---
@@ -91,18 +127,46 @@ test('validateCity accepts and trims a normal city', () => {
   if (result.ok) assert.equal(result.city, 'Kyiv');
 });
 
-// --- toCardView ---
+// --- toForecastView ---
 
-test('toCardView builds display-ready fields and reuses the shared formatter', () => {
-  const view = toCardView(KYIV_WEATHER);
+test('toForecastView builds three display-ready days from a forecast', () => {
+  const view = toForecastView(KYIV_FORECAST);
   assert.equal(view.place, 'Kyiv, Ukraine');
-  assert.equal(view.temperature, '13.4°C');
-  assert.equal(view.description, 'Overcast');
-  assert.equal(view.summary, formatCurrentWeather(KYIV_WEATHER));
+  assert.equal(view.days.length, 3);
+
+  const [previous, today, next] = view.days;
+
+  // Labels follow the relative position, not a clock.
+  assert.equal(previous.relativeDay, 'previous');
+  assert.equal(previous.label, 'Yesterday');
+  assert.equal(previous.date, 'Wed 22 Jul');
+  assert.equal(previous.description, 'Slight rain');
+  assert.equal(previous.high, '22°C');
+  assert.equal(previous.low, '14°C');
+  assert.equal(previous.isToday, false);
+  assert.equal(previous.current, undefined);
+
+  assert.equal(today.relativeDay, 'today');
+  assert.equal(today.label, 'Today');
+  assert.equal(today.date, 'Thu 23 Jul');
+  assert.equal(today.high, '18°C');
+  assert.equal(today.low, '11°C');
+  assert.equal(today.isToday, true);
+  // The current temperature appears on today only.
+  assert.equal(today.current, '13.4°C');
+
+  assert.equal(next.relativeDay, 'next');
+  assert.equal(next.label, 'Tomorrow');
+  assert.equal(next.date, 'Fri 24 Jul');
+  assert.equal(next.isToday, false);
+  assert.equal(next.current, undefined);
 });
 
-test('toCardView omits the country separator when there is no country', () => {
-  const view = toCardView({ ...KYIV_WEATHER, location: { ...KYIV_WEATHER.location, country: '' } });
+test('toForecastView omits the country separator when there is no country', () => {
+  const view = toForecastView({
+    ...KYIV_FORECAST,
+    location: { ...KYIV_FORECAST.location, country: '' },
+  });
   assert.equal(view.place, 'Kyiv');
 });
 
@@ -139,22 +203,27 @@ test('messageForError never leaks URLs or stack-trace fragments', () => {
 
 // --- performSearch (fake fetch, no network) ---
 
-test('performSearch resolves to success with the expected view', async () => {
-  const { fetch } = fakeFetch({ geo: KYIV_GEO, forecast: KYIV_FORECAST });
+test('performSearch resolves to success with the forecast view', async () => {
+  const { fetch } = fakeFetch({ geo: KYIV_GEO, forecast: KYIV_DAILY });
   const state = await performSearch('Kyiv', { fetch });
   assert.equal(state.status, 'success');
   if (state.status === 'success') {
-    assert.deepEqual(state.view, {
-      place: 'Kyiv, Ukraine',
-      temperature: '13.4°C',
-      description: 'Overcast',
-      summary: 'Kyiv, Ukraine: 13.4°C, Overcast',
-    });
+    assert.equal(state.view.place, 'Kyiv, Ukraine');
+    assert.equal(state.view.days.length, 3);
+    assert.deepEqual(
+      state.view.days.map((day) => day.label),
+      ['Yesterday', 'Today', 'Tomorrow'],
+    );
+    const today = state.view.days[1];
+    assert.equal(today.isToday, true);
+    assert.equal(today.current, '13.4°C');
+    assert.equal(today.high, '18°C');
+    assert.equal(today.low, '11°C');
   }
 });
 
 test('performSearch resolves to error with the not-found message on empty results', async () => {
-  const { fetch } = fakeFetch({ geo: { results: [] }, forecast: KYIV_FORECAST });
+  const { fetch } = fakeFetch({ geo: { results: [] }, forecast: KYIV_DAILY });
   const state = await performSearch('Nowhereville', { fetch });
   assert.equal(state.status, 'error');
   if (state.status === 'error') {
@@ -196,7 +265,7 @@ test('performSearch rejects blank input without making a request', async () => {
 // `performSearch('Kyiv')` with no deps — mirroring a real browser search. This
 // guards the web layer against the connectivity error surfacing for an
 // otherwise successful lookup.
-test('performSearch (default client) reaches the service and renders a card', async (t) => {
+test('performSearch (default client) reaches the service and renders the forecast', async (t) => {
   const realFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = realFetch;
@@ -209,17 +278,15 @@ test('performSearch (default client) reaches the service and renders a card', as
       );
     }
     const url = String(input);
-    return jsonResponse(url.includes('geocoding-api') ? KYIV_GEO : KYIV_FORECAST);
+    return jsonResponse(url.includes('geocoding-api') ? KYIV_GEO : KYIV_DAILY);
   } as unknown as typeof fetch;
 
   const state = await performSearch('Kyiv');
   assert.equal(state.status, 'success');
   if (state.status === 'success') {
-    assert.deepEqual(state.view, {
-      place: 'Kyiv, Ukraine',
-      temperature: '13.4°C',
-      description: 'Overcast',
-      summary: 'Kyiv, Ukraine: 13.4°C, Overcast',
-    });
+    assert.equal(state.view.place, 'Kyiv, Ukraine');
+    assert.equal(state.view.days.length, 3);
+    assert.equal(state.view.days[1].label, 'Today');
+    assert.equal(state.view.days[1].current, '13.4°C');
   }
 });
