@@ -3,7 +3,22 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
+  "bin": {
+    "weatherapp": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
   "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint .",
+    "build": "tsc -p tsconfig.build.json",
     "test": "node --test"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "eslint": "10.7.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.65.0"
   }
 }
