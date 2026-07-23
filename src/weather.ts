@@ -42,6 +42,22 @@ export class WeatherError extends Error {
   }
 }
 
+/**
+ * Default HTTP client used when no `deps` are injected.
+ *
+ * `fetch` is invoked here as an **unqualified call** (not a property of the
+ * `deps` object), so the runtime resolves the receiver to the global object —
+ * exactly as a bare `fetch(...)` does. This keeps the default path working in a
+ * browser, where the native `fetch` is a WebIDL operation on the global and
+ * throws `TypeError: Illegal invocation` if called with any other receiver. The
+ * wrapper resolves the global `fetch` at call time (rather than binding once at
+ * module load), so an environment or test that reassigns `globalThis.fetch` is
+ * still honored.
+ */
+const defaultWeatherDeps: WeatherDeps = {
+  fetch: (input, init) => fetch(input, init),
+};
+
 const GEOCODING_ENDPOINT = 'https://geocoding-api.open-meteo.com/v1/search';
 const FORECAST_ENDPOINT = 'https://api.open-meteo.com/v1/forecast';
 
@@ -161,7 +177,7 @@ interface GeocodingResponse {
  */
 export async function geocodeCity(
   city: string,
-  deps: WeatherDeps = { fetch },
+  deps: WeatherDeps = defaultWeatherDeps,
 ): Promise<GeoLocation> {
   const data = (await requestJson(
     buildGeocodingUrl(city),
@@ -199,7 +215,7 @@ interface ForecastResponse {
  */
 export async function fetchCurrentWeather(
   city: string,
-  deps: WeatherDeps = { fetch },
+  deps: WeatherDeps = defaultWeatherDeps,
 ): Promise<CurrentWeather> {
   const location = await geocodeCity(city, deps);
 
